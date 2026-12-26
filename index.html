@@ -1,53 +1,74 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>Wedding QR Experience</title>
+    <meta name="theme-color" content="#fffaf5">
+    <meta name="description" content="Welcome to Ayodhya Garden Hotel, Mandya.">
 
-    <link rel="stylesheet" href="style.css?v=4">
+    <title>Ayodhya Garden Hotel | QRInnova Experience</title>
+
+    <link rel="stylesheet" href="style.css?v=5">
+
+    <script src="script.js?v=6" defer></script>
 </head>
 
 <body>
 
-    <div class="container">
+    <main class="container">
 
         <!-- Welcome section -->
-        <div id="welcomeSection">
+        <section id="welcomeSection">
 
-            <h1>Welcome to Ayodha Garden Hotel! ❤️</h1>
+            <h1>Welcome to Ayodhya Garden Hotel! ❤️</h1>
 
-            <p>Experience warm hospitality, delicious food, and delightful moments with us. We're happy to have you here!</p>
+            <p>
+                Experience warm hospitality, delicious food, and delightful
+                moments with us. We're happy to have you here!
+            </p>
 
-            <video id="welcomeVideo" autoplay playsinline controls width="100%">
+            <video
+                id="welcomeVideo"
+                controls
+                playsinline
+                preload="metadata"
+            >
                 <source src="welcome_video.mp4" type="video/mp4">
                 Your browser does not support this video.
             </video>
 
-            <button id="mapBtn">
-                Navigate to Our Hotel🍽️📍
+            <button id="mapBtn" type="button">
+                Navigate to Our Hotel 🍽️📍
             </button>
 
-        </div>
+        </section>
 
-        <!-- Thank-you section (hidden initially) -->
-        <div id="thankYouSection" style="display: none;">
+        <!-- Thank-you section -->
+        <section id="thankYouSection" hidden>
 
-            <h2>Thank You for Dining at Ayodha Garden Hotel! ❤️</h2>
+            <h2>Thank You for Dining at Ayodhya Garden Hotel! ❤️</h2>
 
-            <p>We hope you enjoyed our food and hospitality. Your visit means a lot to us. We look forward to welcoming you again!</p>
+            <p>
+                We hope you enjoyed our food and hospitality.
+                Your visit means a lot to us. We look forward
+                to welcoming you again!
+            </p>
 
-            <video id="thankYouVideo" controls width="100%" playsinline>
+            <video
+                id="thankYouVideo"
+                controls
+                playsinline
+                preload="metadata"
+            >
                 <source src="thankyou_video.mp4" type="video/mp4">
                 Your browser does not support this video.
             </video>
 
-        </div>
+        </section>
 
-    </div>
-
-    <script src="script.js?v=5"></script>
+    </main>
 
 </body>
 </html>

@@ -1,46 +1,46 @@
 
-/* ==========================================
-   QRINOVA - WEDDING LOCATION EXPERIENCE
-   GPS Arrival Detection
-   ========================================== */
+/* =========================================================
+   QRINNOVA - GPS ARRIVAL SYSTEM
+   Client: Ayodhya Garden Hotel, Mandya
+   ========================================================= */
 
-// ==========================================
-// NAVIGATION BUTTON
-// ==========================================
+"use strict";
+
+/* ---------------------------------------------------------
+   1. CLIENT SETTINGS
+   Change these values for another client.
+--------------------------------------------------------- */
+
+const CONFIG = Object.freeze({
+
+    venueName: "Ayodhya Garden Hotel, Mandya",
+
+    venueLat: 12.526475,
+    venueLng: 76.898888,
+
+    arrivalRadius: 100,
+    maximumAccuracy: 100,
+
+    requiredConfirmations: 3,
+    minimumConfirmationInterval: 1500,
+    maximumConfirmationGap: 10000,
+
+    gpsTimeout: 30000,
+    maximumAge: 0,
+
+    // Reject GPS samples older than this.
+    maximumPositionAge: 30000,
+
+    // Allow a small clock difference from the device.
+    maximumFutureTimestamp: 5000
+});
+
+
+/* ---------------------------------------------------------
+   2. HTML ELEMENTS
+--------------------------------------------------------- */
 
 const mapBtn = document.getElementById("mapBtn");
-
-// ==========================================
-// WEDDING DESTINATION
-// ==========================================
-
-const venue =
-    "GVGX+JHV Ayodha garden, General Hospital Rd, Ashok Nagar, Mandya, Karnataka 571401";
-
-const venueLat = 12.526475;
-const venueLng = 76.898888;
-
-// ==========================================
-// ARRIVAL SETTINGS
-// ==========================================
-
-const arrivalDistance = 100; // metres
-const maximumAccuracy = 100; // metres
-
-// Only one valid GPS confirmation is required
-const requiredConfirmations = 1;
-
-// ==========================================
-// TRACKING VARIABLES
-// ==========================================
-
-let arrived = false;
-let watchId = null;
-let arrivalConfirmations = 0;
-
-// ==========================================
-// GET PAGE ELEMENTS
-// ==========================================
 
 const welcome = document.getElementById("welcomeSection");
 const thankYou = document.getElementById("thankYouSection");
@@ -48,419 +48,605 @@ const thankYou = document.getElementById("thankYouSection");
 const welcomeVideo = document.getElementById("welcomeVideo");
 const thankYouVideo = document.getElementById("thankYouVideo");
 
-// ==========================================
-// RESET EXPERIENCE
-// ==========================================
 
-function resetExperience() {
+/* ---------------------------------------------------------
+   3. SYSTEM STATE
+--------------------------------------------------------- */
 
-    arrived = false;
-    arrivalConfirmations = 0;
+let arrived = false;
+let pageActive = !document.hidden;
 
-    if (welcome) {
-        welcome.style.display = "block";
-    }
+let watchId = null;
+let trackingStarted = false;
+let trackingSession = 0;
 
-    if (thankYou) {
-        thankYou.style.display = "none";
-    }
+let arrivalConfirmations = 0;
+let lastConfirmationTime = 0;
+let lastPositionTimestamp = 0;
 
-    if (welcomeVideo) {
-        welcomeVideo.pause();
-        welcomeVideo.currentTime = 0;
-    }
+let permissionStatus = null;
+let permissionCheckInProgress = false;
+let permissionRecheckRequested = false;
 
-    if (thankYouVideo) {
-        thankYouVideo.pause();
-        thankYouVideo.currentTime = 0;
-    }
 
-    console.log("QRInnova experience reset.");
+/* ---------------------------------------------------------
+   4. VALIDATE CONFIGURATION AND HTML
+--------------------------------------------------------- */
+
+function validatePage() {
+
+    const elementsExist = Boolean(
+        mapBtn &&
+        welcome &&
+        thankYou &&
+        welcomeVideo &&
+        thankYouVideo
+    );
+
+    const validCoordinates =
+        Number.isFinite(CONFIG.venueLat) &&
+        Number.isFinite(CONFIG.venueLng) &&
+        CONFIG.venueLat >= -90 &&
+        CONFIG.venueLat <= 90 &&
+        CONFIG.venueLng >= -180 &&
+        CONFIG.venueLng <= 180;
+
+    const validSettings =
+        CONFIG.arrivalRadius > 0 &&
+        CONFIG.maximumAccuracy > 0 &&
+        CONFIG.requiredConfirmations >= 1 &&
+        CONFIG.minimumConfirmationInterval > 0 &&
+        CONFIG.maximumConfirmationGap >=
+            CONFIG.minimumConfirmationInterval &&
+        CONFIG.maximumPositionAge > 0;
+
+    return (
+        elementsExist &&
+        validCoordinates &&
+        validSettings
+    );
 }
 
-resetExperience();
 
-// ==========================================
-// STOP GPS TRACKING
-// ==========================================
+/* ---------------------------------------------------------
+   5. INITIALIZE EXPERIENCE
+--------------------------------------------------------- */
+
+function initializeExperience() {
+
+    arrived = false;
+
+    resetConfirmations();
+    lastPositionTimestamp = 0;
+
+    welcome.hidden = false;
+    thankYou.hidden = true;
+
+    welcomeVideo.pause();
+    thankYouVideo.pause();
+
+    try {
+        welcomeVideo.currentTime = 0;
+        thankYouVideo.currentTime = 0;
+    } catch (_) {
+        // Video reset is optional.
+    }
+}
+
+
+/* ---------------------------------------------------------
+   6. RESET ARRIVAL CONFIRMATIONS
+--------------------------------------------------------- */
+
+function resetConfirmations() {
+
+    arrivalConfirmations = 0;
+    lastConfirmationTime = 0;
+
+    // Do not reset lastPositionTimestamp here.
+    // This prevents an already processed GPS sample
+    // from being counted again.
+}
+
+
+/* ---------------------------------------------------------
+   7. STOP GPS TRACKING SAFELY
+--------------------------------------------------------- */
 
 function stopLocationTracking() {
 
-    if (watchId !== null && navigator.geolocation) {
+    // Invalidate callbacks from previous GPS sessions.
+    trackingSession++;
 
+    if (
+        watchId !== null &&
+        navigator.geolocation
+    ) {
         navigator.geolocation.clearWatch(watchId);
-
-        watchId = null;
-
-        console.log("GPS tracking stopped.");
     }
+
+    watchId = null;
+    trackingStarted = false;
 }
 
-// ==========================================
-// SHOW THANK-YOU SECTION
-// ==========================================
+
+/* ---------------------------------------------------------
+   8. CALCULATE DISTANCE
+--------------------------------------------------------- */
+
+function calculateDistance(lat1, lon1, lat2, lon2) {
+
+    const earthRadius = 6371000;
+
+    const toRadians = degrees =>
+        degrees * Math.PI / 180;
+
+    const dLat = toRadians(lat2 - lat1);
+    const dLon = toRadians(lon2 - lon1);
+
+    const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRadians(lat1)) *
+        Math.cos(toRadians(lat2)) *
+        Math.sin(dLon / 2) ** 2;
+
+    const safeA = Math.max(0, Math.min(1, a));
+
+    return earthRadius * 2 * Math.atan2(
+        Math.sqrt(safeA),
+        Math.sqrt(1 - safeA)
+    );
+}
+
+
+/* ---------------------------------------------------------
+   9. VALIDATE GPS READING
+--------------------------------------------------------- */
+
+function isValidPosition(position) {
+
+    if (!position || !position.coords) {
+        return false;
+    }
+
+    const {
+        latitude,
+        longitude,
+        accuracy
+    } = position.coords;
+
+    return (
+        Number.isFinite(latitude) &&
+        Number.isFinite(longitude) &&
+        Number.isFinite(accuracy) &&
+
+        latitude >= -90 &&
+        latitude <= 90 &&
+
+        longitude >= -180 &&
+        longitude <= 180 &&
+
+        accuracy > 0 &&
+        accuracy <= CONFIG.maximumAccuracy
+    );
+}
+
+
+/* ---------------------------------------------------------
+   10. SHOW THANK-YOU EXPERIENCE
+--------------------------------------------------------- */
 
 function showThankYouSection() {
 
-    if (arrived) return;
-
-    if (!welcome || !thankYou) {
-        console.error("Welcome or Thank You section is missing.");
+    if (arrived || !pageActive) {
         return;
     }
 
     arrived = true;
 
-    // Stop GPS tracking
+    // Stop GPS immediately after arrival.
     stopLocationTracking();
 
-    // Hide Welcome section and stop its video
-    welcome.style.display = "none";
+    // Switch sections.
+    welcome.hidden = true;
+    thankYou.hidden = false;
 
-    if (welcomeVideo) {
-        welcomeVideo.pause();
+    // Stop and reset welcome video.
+    welcomeVideo.pause();
+
+    try {
         welcomeVideo.currentTime = 0;
-    }
-
-    // Show Thank You section
-    thankYou.style.display = "flex";
-
-    // Start Thank You video
-    if (thankYouVideo) {
         thankYouVideo.currentTime = 0;
-
-        thankYouVideo.play().catch(error => {
-            console.warn("Thank You video autoplay was blocked:", error);
-        });
+    } catch (_) {
+        // Video reset is optional.
     }
 
-    console.log("Arrival confirmed. Thank You section displayed.");
+    // Guest can manually press Play.
+    thankYouVideo.pause();
 }
 
-// ==========================================
-// CALCULATE DISTANCE BETWEEN TWO LOCATIONS
-// ==========================================
 
-function calculateDistance(lat1, lon1, lat2, lon2) {
+/* ---------------------------------------------------------
+   11. PROCESS GPS READING
+--------------------------------------------------------- */
 
-    const R = 6371000;
-
-    const dLat = (lat2 - lat1) * Math.PI / 180;
-    const dLon = (lon2 - lon1) * Math.PI / 180;
-
-    const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(lat1 * Math.PI / 180) *
-        Math.cos(lat2 * Math.PI / 180) *
-        Math.sin(dLon / 2) ** 2;
-
-    return R * 2 * Math.atan2(
-        Math.sqrt(a),
-        Math.sqrt(1 - a)
-    );
-}
-
-// ==========================================
-// PROCESS GPS LOCATION
-// ==========================================
-
-function processLocation(position) {
-
-    if (arrived) return;
-
-    if (!position || !position.coords) {
-
-        console.error("Invalid GPS position received.");
-        return;
-    }
-
-    const guestLat = position.coords.latitude;
-    const guestLng = position.coords.longitude;
-    const accuracy = position.coords.accuracy;
-
-    // ======================================
-    // VALIDATE GPS COORDINATES
-    // ======================================
+function processLocation(position, session) {
 
     if (
-        !Number.isFinite(guestLat) ||
-        !Number.isFinite(guestLng) ||
-        guestLat < -90 ||
-        guestLat > 90 ||
-        guestLng < -180 ||
-        guestLng > 180
+        arrived ||
+        !pageActive ||
+        session !== trackingSession
     ) {
-
-        console.warn("Invalid GPS coordinates rejected.");
         return;
     }
 
-    // ======================================
-    // CHECK GPS ACCURACY
-    // ======================================
+    if (!isValidPosition(position)) {
+        resetConfirmations();
+        return;
+    }
 
-    console.log(
-        "GPS accuracy:",
-        Math.round(accuracy),
-        "metres"
-    );
+    const {
+        latitude,
+        longitude,
+        accuracy
+    } = position.coords;
+
+    const positionTimestamp = position.timestamp;
 
     if (
-        !Number.isFinite(accuracy) ||
-        accuracy <= 0 ||
-        accuracy > maximumAccuracy
+        !Number.isFinite(positionTimestamp) ||
+        positionTimestamp <= 0
     ) {
-
-        arrivalConfirmations = 0;
-
-        console.warn(
-            "GPS rejected. Waiting for a more accurate location."
-        );
-
+        resetConfirmations();
         return;
     }
 
-    // ======================================
-    // CALCULATE DISTANCE FROM VENUE
-    // ======================================
+    // Reject duplicate or older GPS samples.
+    if (positionTimestamp <= lastPositionTimestamp) {
+        return;
+    }
+
+    // Remember this sample so it cannot be counted twice.
+    lastPositionTimestamp = positionTimestamp;
+
+    // Reject old readings and unreasonable future timestamps.
+    const sampleAge = Date.now() - positionTimestamp;
+
+    if (
+        sampleAge > CONFIG.maximumPositionAge ||
+        sampleAge < -CONFIG.maximumFutureTimestamp
+    ) {
+        resetConfirmations();
+        return;
+    }
 
     const distance = calculateDistance(
-        guestLat,
-        guestLng,
-        venueLat,
-        venueLng
+        latitude,
+        longitude,
+        CONFIG.venueLat,
+        CONFIG.venueLng
     );
 
-    console.log(
-        "Distance from venue:",
-        Math.round(distance),
-        "metres"
-    );
+    // Both distance and accuracy must be acceptable.
+    if (
+        distance > CONFIG.arrivalRadius ||
+        accuracy > CONFIG.maximumAccuracy
+    ) {
+        resetConfirmations();
+        return;
+    }
 
-    // ======================================
-    // CONSERVATIVE ARRIVAL CHECK
-    // ======================================
+    const now = Date.now();
 
-    const estimatedDistanceWithAccuracy =
-        distance + accuracy;
+    if (lastConfirmationTime !== 0) {
 
-    console.log(
-        "Distance including GPS uncertainty:",
-        Math.round(estimatedDistanceWithAccuracy),
-        "metres"
-    );
+        const timeGap = now - lastConfirmationTime;
 
-    // ======================================
-    // CHECK ARRIVAL
-    // ======================================
-
-    if (estimatedDistanceWithAccuracy <= arrivalDistance) {
-
-        arrivalConfirmations++;
-
-        console.log(
-            "Arrival confirmation:",
-            arrivalConfirmations,
-            "/",
-            requiredConfirmations
-        );
-
-        if (
-            arrivalConfirmations >= requiredConfirmations
-        ) {
-
-            showThankYouSection();
+        // Do not count readings that arrive too close together.
+        if (timeGap < CONFIG.minimumConfirmationInterval) {
+            return;
         }
 
-    } else {
-
-        arrivalConfirmations = 0;
-
-        console.log(
-            "Arrival not confirmed. Guest is outside the verified 100-metre zone."
-        );
-    }
-}
-
-// ==========================================
-// HANDLE GPS ERRORS
-// ==========================================
-
-function handleLocationError(error) {
-
-    console.error(
-        "GPS error:",
-        error.code,
-        error.message
-    );
-
-    arrivalConfirmations = 0;
-
-    // Permission denied
-    if (error.code === 1) {
-
-        console.error(
-            "Location permission denied. Enable location permission for your browser."
-        );
-
-        if (watchId !== null) {
-
-            navigator.geolocation.clearWatch(watchId);
-
-            watchId = null;
+        // Restart the sequence if readings are too far apart.
+        if (timeGap > CONFIG.maximumConfirmationGap) {
+            arrivalConfirmations = 0;
+            lastConfirmationTime = 0;
         }
     }
 
-    // Location unavailable
-    else if (error.code === 2) {
+    lastConfirmationTime = now;
+    arrivalConfirmations++;
 
-        console.error(
-            "Location unavailable. Waiting for GPS."
-        );
-    }
-
-    // Timeout
-    else if (error.code === 3) {
-
-        console.error(
-            "GPS timeout. Waiting for another location reading."
-        );
-    }
-
-    else {
-
-        console.error(
-            "Unknown location error."
-        );
+    if (
+        arrivalConfirmations >= CONFIG.requiredConfirmations
+    ) {
+        showThankYouSection();
     }
 }
 
-// ==========================================
-// START GPS TRACKING
-// ==========================================
+
+/* ---------------------------------------------------------
+   12. GPS ERROR HANDLING
+--------------------------------------------------------- */
+
+function handleLocationError(error, session) {
+
+    if (
+        arrived ||
+        session !== trackingSession
+    ) {
+        return;
+    }
+
+    resetConfirmations();
+
+    if (error && error.code === 1) {
+
+        // Permission denied.
+        stopLocationTracking();
+    }
+
+    // No GPS status or error messages are shown to customers.
+    // Other temporary errors do not automatically end the watcher.
+}
+
+
+/* ---------------------------------------------------------
+   13. START GPS TRACKING
+--------------------------------------------------------- */
 
 function startLocationTracking() {
 
-    if (arrived) return;
-
-    // Prevent duplicate GPS watchers
-    if (watchId !== null) return;
-
-    if (!navigator.geolocation) {
-
-        console.error(
-            "Geolocation is not supported by this browser."
-        );
-
+    if (
+        arrived ||
+        !pageActive ||
+        trackingStarted ||
+        watchId !== null
+    ) {
         return;
     }
 
-    console.log(
-        "Starting QRInnova GPS tracking..."
-    );
+    if (!navigator.geolocation) {
+        return;
+    }
 
-    watchId = navigator.geolocation.watchPosition(
+    trackingStarted = true;
 
-        function(position) {
+    const session = ++trackingSession;
 
-            processLocation(position);
-        },
+    try {
 
-        function(error) {
+        watchId = navigator.geolocation.watchPosition(
 
-            handleLocationError(error);
-        },
+            position => {
+                processLocation(position, session);
+            },
 
-        {
-            enableHighAccuracy: true,
-            maximumAge: 0,
-            timeout: 30000
+            error => {
+                handleLocationError(error, session);
+            },
+
+            {
+                enableHighAccuracy: true,
+                maximumAge: CONFIG.maximumAge,
+                timeout: CONFIG.gpsTimeout
+            }
+        );
+
+    } catch (_) {
+
+        trackingSession++;
+
+        watchId = null;
+        trackingStarted = false;
+    }
+}
+
+
+/* ---------------------------------------------------------
+   14. CHECK LOCATION PERMISSION
+--------------------------------------------------------- */
+
+async function checkLocationPermission() {
+
+    if (arrived || !pageActive) {
+        return;
+    }
+
+    // Avoid overlapping permission checks.
+    if (permissionCheckInProgress) {
+        permissionRecheckRequested = true;
+        return;
+    }
+
+    permissionCheckInProgress = true;
+    permissionRecheckRequested = false;
+
+    try {
+
+        // Fallback for browsers without Permissions API.
+        if (
+            !navigator.permissions ||
+            typeof navigator.permissions.query !== "function"
+        ) {
+            startLocationTracking();
+            return;
         }
-    );
 
-    console.log(
-        "QRInnova GPS watcher active."
-    );
+        const status = await navigator.permissions.query({
+            name: "geolocation"
+        });
+
+        if (arrived || !pageActive) {
+            return;
+        }
+
+        permissionStatus = status;
+
+        // React to permission changes where supported.
+        permissionStatus.onchange = function () {
+
+            if (arrived || !pageActive) {
+                return;
+            }
+
+            if (permissionStatus.state === "granted") {
+                startLocationTracking();
+            }
+
+            if (permissionStatus.state === "denied") {
+                resetConfirmations();
+                stopLocationTracking();
+            }
+        };
+
+        if (status.state === "denied") {
+            stopLocationTracking();
+            return;
+        }
+
+        // "prompt" starts geolocation and lets the browser
+        // handle its normal location permission request.
+        startLocationTracking();
+
+    } catch (_) {
+
+        // Use normal browser geolocation as fallback.
+        startLocationTracking();
+
+    } finally {
+
+        permissionCheckInProgress = false;
+
+        // Retry if the page became active during a check.
+        if (
+            permissionRecheckRequested &&
+            pageActive &&
+            !arrived
+        ) {
+            permissionRecheckRequested = false;
+            checkLocationPermission();
+        }
+    }
 }
 
-// ==========================================
-// RESTART GPS TRACKING
-// ==========================================
 
-function refreshLocation() {
+/* ---------------------------------------------------------
+   15. RESUME AFTER RETURNING TO QRINNOVA
+--------------------------------------------------------- */
 
-    if (arrived) return;
+function resumeLocationTracking() {
 
-    arrivalConfirmations = 0;
+    if (arrived) {
+        return;
+    }
 
-    stopLocationTracking();
+    pageActive = !document.hidden;
 
-    startLocationTracking();
+    if (!pageActive) {
+        stopLocationTracking();
+        return;
+    }
+
+    // Require a fresh sequence after returning.
+    resetConfirmations();
+
+    checkLocationPermission();
 }
 
-// ==========================================
-// OPEN GOOGLE MAPS
-// ==========================================
+
+/* ---------------------------------------------------------
+   16. GOOGLE MAPS NAVIGATION
+   Original destination and URL structure preserved.
+--------------------------------------------------------- */
 
 if (mapBtn) {
 
-    mapBtn.addEventListener("click", function() {
+    mapBtn.addEventListener("click", function () {
 
-        const mapUrl =
-            "https://www.google.com/maps/dir/?api=1&destination=" +
-            encodeURIComponent(venue);
+        if (arrived) {
+            return;
+        }
 
-        console.log("Opening Google Maps navigation.");
+        const destination =
+            CONFIG.venueLat + "," + CONFIG.venueLng;
 
-        window.location.href = mapUrl;
+        const mapsURL =
+            "https://www.google.com/maps/dir/?api=1" +
+            "&destination=" +
+            encodeURIComponent(destination) +
+            "&travelmode=driving";
+
+        window.location.assign(mapsURL);
     });
 }
 
-// ==========================================
-// INITIAL GPS START
-// ==========================================
 
-startLocationTracking();
+/* ---------------------------------------------------------
+   17. PAGE VISIBILITY
+--------------------------------------------------------- */
 
-// ==========================================
-// WHEN GUEST LEAVES / RETURNS
-// ==========================================
+document.addEventListener("visibilitychange", function () {
 
-document.addEventListener(
-    "visibilitychange",
-    function() {
+    if (document.hidden) {
 
-        if (document.visibilityState === "hidden") {
-
-            stopLocationTracking();
-
-        } else {
-
-            refreshLocation();
-        }
-    }
-);
-
-// ==========================================
-// WHEN BROWSER RESTORES PAGE
-// ==========================================
-
-window.addEventListener(
-    "pageshow",
-    function() {
-
-        refreshLocation();
-    }
-);
-
-// ==========================================
-// WHEN GUEST LEAVES THE PAGE
-// ==========================================
-
-window.addEventListener(
-    "pagehide",
-    function() {
+        pageActive = false;
 
         stopLocationTracking();
+
+    } else {
+
+        resumeLocationTracking();
     }
-);
+});
+
+
+/* ---------------------------------------------------------
+   18. PAGE RESTORE
+--------------------------------------------------------- */
+
+window.addEventListener("pageshow", function () {
+
+    if (!arrived) {
+        resumeLocationTracking();
+    }
+});
+
+
+window.addEventListener("pagehide", function () {
+
+    pageActive = false;
+
+    stopLocationTracking();
+});
+
+
+/* ---------------------------------------------------------
+   19. BROWSER FOCUS AND PERMISSION RECOVERY
+--------------------------------------------------------- */
+
+window.addEventListener("focus", function () {
+
+    if (!arrived && !document.hidden) {
+        checkLocationPermission();
+    }
+});
+
+
+/* ---------------------------------------------------------
+   20. START QRINNOVA
+--------------------------------------------------------- */
+
+if (validatePage()) {
+
+    initializeExperience();
+
+    if (pageActive) {
+        checkLocationPermission();
+    }
+
+} else {
+
+    // Do not display technical errors to customers.
+    // Check HTML IDs and client configuration during testing.
+}

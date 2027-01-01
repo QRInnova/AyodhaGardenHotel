@@ -13,10 +13,10 @@
 
 const CONFIG = Object.freeze({
 
-    venueName: "Ayodhya Garden Hotel, Mandya",
+    venueName: "8MGX+4V3 VTU PG Studies MCA, MBA and MTech, Sathgalli, Rammanahalli, Karnataka 570029",
 
-    venueLat: 12.526475,
-    venueLng: 76.898888,
+    venueLat: 12.325804,
+    venueLng: 76.699837,
 
     arrivalRadius: 100,
     maximumAccuracy: 100,
